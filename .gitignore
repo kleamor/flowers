@@ -1,0 +1,7 @@
+# Local previews, reference frames, and previous versions
+.preview/
+
+# Operating system metadata
+.DS_Store
+Thumbs.db
+Desktop.ini

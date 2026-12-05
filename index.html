@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="kk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#080a12">
+<title>Көздерің сенің сондай әп-әдемі</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#080a12}body{display:grid;place-items:center;color:#f3c6dc}canvas{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);width:min(98vw,69.7svh);height:auto;image-rendering:pixelated;image-rendering:crisp-edges;touch-action:manipulation;outline:none}canvas:focus-visible{outline:1px dashed #64465f;outline-offset:8px}.phrase{position:fixed;left:20px;right:20px;bottom:max(5vh,env(safe-area-inset-bottom));margin:0;text-align:center;font:clamp(15px,1.8vw,22px)/1.7 Consolas,'Courier New',monospace;color:#edbfd6;opacity:0;transition:opacity 1.8s;pointer-events:none}.phrase.visible{opacity:1}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}@media(prefers-reduced-motion:reduce){.phrase{transition:none}}
+</style>
+<style>
+  #night{position:fixed;inset:0;left:0;top:0;width:100%;height:100%;transform:none;pointer-events:none;z-index:0}
+  #flowers{z-index:1}
+  .phrase{z-index:2;text-shadow:0 2px 0 #0b101e,0 0 14px #0b101e}
+</style>
+</head>
+<body>
+<canvas id="night" aria-hidden="true"></canvas>
+<canvas id="flowers" width="340" height="400" tabindex="0" role="img" aria-label="Пиксельный букет розовых лилий и белых роз с маленькими цветочками, росой и бантиком. Рядом порхают две бабочки и падают лепестки. Касание создаёт искорки. Пробел — пауза, Enter — повтор."></canvas>
+<p class="phrase" id="phrase">Көздерің сенің сондай әп-әдемі</p>
+<span class="sr-only" lang="ru">Коснитесь экрана для пиксельных искорок. Enter повторяет распускание, пробел приостанавливает его.</span>
+<script>
+'use strict';
+(() => {
+  // Только двумерная пиксельная графика. Без WebGL, моделей и библиотек.
+  const canvas=document.getElementById('flowers'),ctx=canvas.getContext('2d');
+  const nightCanvas=document.getElementById('night'),nightCtx=nightCanvas.getContext('2d');
+  const sky=document.createElement('canvas'),skyCtx=sky.getContext('2d');
+  const phrase=document.getElementById('phrase'),motion=matchMedia('(prefers-reduced-motion: reduce)');
+  const W=340,H=400,PI=Math.PI,TAU=PI*2;
+  const clamp=x=>Math.max(0,Math.min(1,x));
+  const ease=x=>{x=clamp(x);return x*x*(3-2*x);};
+  const lerp=(a,b,t)=>a+(b-a)*t;
+  const green={dark:'#203d36',mid:'#42644b',light:'#759265',tip:'#a6b887'};
+  const pink={outline:'#783c64',dark:'#ac5d83',mid:'#d987ad',light:'#f0b5d1',cream:'#ffe0e8'};
+  const white={outline:'#806378',dark:'#b99aaf',mid:'#e1ccd2',light:'#fff0e9',cream:'#fff9ee'};
+  let time=0,last=null,raf=null,paused=false;
+  const sparks=[];
+  let seed=27121;
+  function random(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}
+  function rect(x,y,w,h,color){ctx.fillStyle=color;ctx.fillRect(Math.round(x),Math.round(y),Math.max(1,Math.round(w)),Math.max(1,Math.round(h)));}
+  // Растровая заливка: каждый контур состоит из целых пикселей, без сглаживания.
+  function polygon(points,color,target=ctx){
+    const min=Math.floor(Math.min(...points.map(p=>p[1]))),max=Math.ceil(Math.max(...points.map(p=>p[1])));
+    target.fillStyle=color;
+    for(let y=min;y<=max;y++){
+      const hits=[];
+      for(let i=0;i<points.length;i++){
+        const a=points[i],b=points[(i+1)%points.length],scan=y+.5;
+        if((a[1]<=scan&&b[1]>scan)||(b[1]<=scan&&a[1]>scan))hits.push(a[0]+(scan-a[1])*(b[0]-a[0])/(b[1]-a[1]));
+      }
+      hits.sort((a,b)=>a-b);
+      for(let i=0;i+1<hits.length;i+=2)target.fillRect(Math.round(hits[i]),y,Math.max(1,Math.round(hits[i+1])-Math.round(hits[i])),1);
+    }
+  }
+  function shape(points,x,y,angle,scaleX,scaleY,color){
+    const c=Math.cos(angle),s=Math.sin(angle);
+    polygon(points.map(p=>[x+p[0]*scaleX*c-p[1]*scaleY*s,y+p[0]*scaleX*s+p[1]*scaleY*c]),color);
+  }
+  function line(x0,y0,x1,y1,color,width=1){
+    const steps=Math.max(Math.abs(x1-x0),Math.abs(y1-y0));
+    for(let i=0;i<=steps;i++){const t=steps?i/steps:0;rect(lerp(x0,x1,t),lerp(y0,y1,t),width,width,color);}
+  }
+  function pixelStar(x,y,size,color){rect(x-size,y,size*2+1,1,color);rect(x,y-size,1,size*2+1,color);}
+  function petalPixel(px,py,x,y,angle,sx,sy,color){
+    rect(x+px*sx*Math.cos(angle)-py*sy*Math.sin(angle),y+px*sx*Math.sin(angle)+py*sy*Math.cos(angle),1,1,color);
+  }
+  const flowers=[
+    {kind:'rose',x:111,y:117,size:.85,start:2.5,phase:.2},
+    {kind:'lily',x:207,y:95,size:.96,start:2.95,phase:1.8},
+    {kind:'rose',x:226,y:223,size:.94,start:3.45,phase:3.2},
+    {kind:'rose',x:111,y:244,size:.97,start:3.9,phase:4.7},
+    {kind:'lily',x:164,y:177,size:1.15,start:4.35,phase:2.6},
+    {kind:'bud',x:157,y:60,size:.8,start:2.1,phase:5.5},
+    {kind:'bud',x:265,y:157,size:.7,start:2.3,phase:3.9}
+  ];
+  function sway(f,t){return motion.matches?0:Math.sin(t*.9+f.phase)*1.8+Math.sin(t*.43+f.phase)*.6;}
+  function stemPoint(f,u,t){
+    return [lerp(170,f.x,u)+Math.sin(u*PI)*(f.x<170?-7:8)+sway(f,t)*u*u,lerp(357,f.y,u)];
+  }
+  function leaf(x,y,side,size,open){
+    if(open<=0)return;
+    const points=[[0,0],[side*7,-2],[side*19,-11],[side*29,-29],[side*16,-24],[side*5,-13]];
+    shape(points,x,y,0,size*open,size,green.dark);
+    shape([[0,0],[side*8,-6],[side*24,-24],[side*13,-20],[side*5,-10]],x,y,0,size*open,size,green.mid);
+    line(x,y,x+side*23*size*open,y-23*size,green.light);
+    if(open>.65){
+      for(let j=0;j<3;j++){
+        const at=8+j*5;
+        line(x+side*at*size*open,y-at*size,x+side*(at+1)*size*open,y-(at+6)*size,'#547956');
+        line(x+side*at*size*open,y-at*size,x+side*(at+6)*size*open,y-(at+2)*size,'#547956');
+      }
+    }
+  }
+  function stem(f,index,t){
+    const growth=ease((t-index*.06)/2.5),end=Math.floor(growth*95);
+    for(let i=0;i<=end;i++){
+      const p=stemPoint(f,i/95,t);rect(p[0],p[1],3,4,green.dark);rect(p[0],p[1],1,4,green.light);
+    }
+    for(let l=0;l<2;l++){
+      const at=.27+l*.24,open=ease((t-(.7+at*1.5))/1.4);
+      if(open<=0)continue;
+      const p=stemPoint(f,at,t),side=(index+l)%2?1:-1;
+      leaf(p[0],p[1],side,.75+l*.15,open);
+    }
+  }
+  const petalOutline=[[0,5],[-5,0],[-10,-9],[-11,-20],[-7,-29],[0,-37],[7,-30],[12,-21],[10,-11],[5,-2]];
+  const petalBody=[[0,3],[-4,-2],[-8,-11],[-9,-20],[-5,-28],[0,-34],[5,-28],[9,-20],[7,-12],[3,-4]];
+  function lily(f,x,y,open){
+    const stretch=.36+.64*open,width=.18+.82*open;
+    for(const p of [3,4,2,5,1,0]){
+      const angle=(p*TAU/6+.12)*open;
+      const length=f.size*(p%2?.88:1);
+      shape(petalOutline,x,y,angle,width*length,stretch*length,pink.outline);
+      shape(petalBody,x,y,angle,width*length,stretch*length,pink.mid);
+      shape([[-5,-10],[-6,-20],[-3,-27],[0,-31],[0,-21],[-1,-10],[0,0]],x,y,angle,width*length,stretch*length,pink.light);
+      shape([[1,-4],[4,-11],[6,-19],[5,-24],[3,-18],[1,-10]],x,y,angle,width*length,stretch*length,pink.dark);
+      shape([[-2,-28],[0,-32],[3,-27],[1,-24]],x,y,angle,width*length,stretch*length,pink.cream);
+      if(open>.75){
+        // Редкие точечки у основания, как у настоящей лилии.
+        for(const [px,py] of [[-2,-7],[2,-9],[-4,-12],[3,-14],[-2,-16],[1,-19]]){
+          petalPixel(px,py,x,y,angle,width*length,stretch*length,'#a65680');
+        }
+        petalPixel(-2,-25,x,y,angle,width*length,stretch*length,pink.cream);
+        petalPixel(-3,-22,x,y,angle,width*length,stretch*length,pink.cream);
+      }
+    }
+    if(open>.55){
+      const show=ease((open-.55)/.45);
+      rect(x-3,y-2,6,5,'#e3bd79');rect(x-1,y-1,3,3,'#fff0b1');
+      for(let i=0;i<5;i++){
+        const a=i*TAU/5+.3,tx=x+Math.cos(a)*12*f.size*show,ty=y+Math.sin(a)*10*f.size*show;
+        line(x,y,tx,ty,'#b99f64');rect(tx-1,ty-1,3,2,'#f6db96');
+      }
+    }
+  }
+  const rosePetal=[[-5,3],[-12,-2],[-16,-10],[-14,-18],[-6,-24],[3,-26],[12,-21],[16,-13],[12,-4],[5,3]];
+  function rose(f,x,y,open){
+    const size=f.size*(.27+.73*open);
+    for(let ring=0;ring<3;ring++){
+      const ringSize=size*(1-ring*.27),count=ring===2?4:5;
+      for(let p=0;p<count;p++){
+        const a=p/count*TAU+ring*.67;
+        shape(rosePetal,x,y,a,ringSize,ringSize,white.outline);
+        shape([[-4,2],[-10,-3],[-14,-10],[-12,-17],[-5,-22],[3,-24],[10,-19],[13,-12],[9,-5],[4,1]],x,y,a,ringSize,ringSize,white.mid);
+        shape([[-11,-12],[-10,-17],[-5,-21],[2,-22],[8,-18],[10,-14],[5,-16],[-1,-18],[-7,-16]],x,y,a,ringSize,ringSize,white.light);
+        shape([[-4,1],[-10,-4],[-11,-9],[-6,-7],[1,-7],[6,-10],[8,-5],[4,0]],x,y,a,ringSize,ringSize,white.dark);
+        if(open>.8){
+          for(const [px,py] of [[-9,-16],[-6,-19],[1,-21]])petalPixel(px,py,x,y,a,ringSize,ringSize,white.cream);
+          petalPixel(8,-11,x,y,a,ringSize,ringSize,'#cfb6c5');
+        }
+      }
+    }
+    shape([[-4,-4],[1,-6],[5,-3],[5,2],[1,5],[-4,3],[-5,-1]],x,y,0,size,size,white.dark);
+    line(x-2*size,y-3*size,x+2*size,y-3*size,white.light);
+    line(x+2*size,y-3*size,x+3*size,y+size,white.light);
+    rect(x-1,y,2,2,white.cream);
+  }
+  function bud(f,x,y,amount){
+    const s=f.size*amount;
+    shape([[0,2],[-5,-3],[-6,-12],[-2,-20],[1,-24],[5,-16],[6,-7],[3,0]],x,y,-.13,s,s,pink.outline);
+    shape([[0,0],[-3,-5],[-3,-13],[0,-20],[3,-14],[3,-5]],x,y,-.13,s,s,pink.light);
+    shape([[0,4],[-6,-3],[-6,-8],[0,-3],[5,-10],[5,-2]],x,y,-.13,s,s,green.mid);
+  }
+  // Фон рисуется отдельно, на весь экран. Статичное небо кэшируется после изменения размера.
+  const stars=Array.from({length:55},(_,i)=>({x:.04+random()*.92,y:.035+random()*.71,phase:random()*TAU,bright:i%13===0}));
+  const fireflies=Array.from({length:7},(_,i)=>({x:i%2?.77+random()*.16:.07+random()*.16,y:.59+random()*.19,phase:random()*TAU}));
+  let skyW=1,skyH=1;
+  function prepareNight(){
+    const pixel=Math.max(2.5,innerWidth/720);
+    skyW=Math.max(1,Math.ceil(innerWidth/pixel));skyH=Math.max(1,Math.ceil(innerHeight/pixel));
+    sky.width=nightCanvas.width=skyW;sky.height=nightCanvas.height=skyH;
+    const image=skyCtx.createImageData(skyW,skyH),data=image.data;
+    const bayer=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
+    for(let y=0;y<skyH;y++)for(let x=0;x<skyW;x++){
+      const nx=x/skyW,ny=y/skyH;
+      const haze=Math.exp(-(((nx-.5)/.32)**2+((ny-.43)/.43)**2)*1.7);
+      const horizon=Math.exp(-(((ny-.81)/.15)**2));
+      const dither=(bayer[(y%4)*4+x%4]/16-.5)*2;
+      const colors=[9+ny*2+haze*15+horizon*2,13+ny*5+haze*7+horizon*5,27+ny*4+haze*22+horizon*4];
+      const at=(y*skyW+x)*4;
+      for(let c=0;c<3;c++)data[at+c]=Math.round((colors[c]+dither)/2)*2;
+      data[at+3]=255;
+    }
+    skyCtx.putImageData(image,0,0);
+    // Маленький пиксельный месяц, приглушённый, чтобы не спорить с цветами.
+    const mx=Math.round(skyW*.82),my=Math.round(skyH*.13),r=Math.max(6,Math.min(12,skyH*.033));
+    for(let y=-Math.ceil(r);y<=r;y++)for(let x=-Math.ceil(r);x<=r;x++){
+      if(x*x+y*y<=r*r&&(x-r*.47)**2+(y+r*.23)**2>(r*.91)**2){
+        skyCtx.fillStyle=x*x+y*y>(r-1.4)**2?'#777b98':'#b6afc0';skyCtx.fillRect(mx+x,my+y,1,1);
+      }
+    }
+    // Дальняя линия сада и низкая трава по краям.
+    for(let layer=0;layer<2;layer++){
+      const ridge=[[0,skyH]];
+      for(let x=0;x<=skyW+8;x+=8){
+        const nx=x/skyW,y=skyH*(.86+layer*.055)+Math.sin(nx*8+layer*2)*skyH*.025+Math.sin(nx*19+layer)*skyH*.008;
+        ridge.push([x,y]);
+      }
+      ridge.push([skyW,skyH]);polygon(ridge,layer?'#0b1922':'#12232e',skyCtx);
+    }
+    for(let i=0;i<64;i++){
+      const nx=(i+.5)/64,edge=Math.abs(nx-.5)*2;
+      const height=(.018+edge**2*.11)*skyH*(.55+(Math.sin(i*7.3)+1)*.3);
+      const x=nx*skyW,base=skyH+2,lean=Math.sin(i*5.7)*height*.25;
+      polygon([[x-2,base],[x+lean*.3,base-height*.55],[x+lean,base-height],[x+2,base]],i%3?'#142a2e':'#1b3234',skyCtx);
+      if(i%5===0&&edge>.4){
+        polygon([[x,base-height*.2],[x-9,base-height*.46],[x-5,base-height*.48],[x+1,base-height*.27]],'#192e32',skyCtx);
+      }
+    }
+    nightCtx.imageSmoothingEnabled=false;
+  }
+  function drawNight(t){
+    nightCtx.globalAlpha=1;nightCtx.drawImage(sky,0,0);
+    for(const s of stars){
+      // В центре неба звёзды тише, чтобы букет читался ясно.
+      const center=Math.abs(s.x-.5)<.17&&s.y>.17?.45:1;
+      const shimmer=motion.matches?.45:.27+(Math.sin(t*.42+s.phase)+1)*.17;
+      nightCtx.globalAlpha=shimmer*center;
+      const x=Math.round(s.x*skyW),y=Math.round(s.y*skyH);
+      nightCtx.fillStyle=s.bright?'#e8cfdc':'#9ea7c7';nightCtx.fillRect(x,y,1,1);
+      if(s.bright&&center===1){
+        nightCtx.globalAlpha=shimmer*.42;nightCtx.fillRect(x-1,y,3,1);nightCtx.fillRect(x,y-1,1,3);
+      }
+    }
+    for(const f of fireflies){
+      const shift=motion.matches?0:t;
+      const x=Math.round(f.x*skyW+Math.sin(shift*.21+f.phase)*4),y=Math.round(f.y*skyH+Math.cos(shift*.3+f.phase)*3);
+      const glow=motion.matches?.25:.08+(Math.sin(shift*.6+f.phase)+1)*.16;
+      nightCtx.globalAlpha=glow*.17;nightCtx.fillStyle='#d2d49c';nightCtx.fillRect(x-1,y-1,3,3);
+      nightCtx.globalAlpha=glow;nightCtx.fillStyle='#dfdfb4';nightCtx.fillRect(x,y,1,1);
+    }
+    nightCtx.globalAlpha=1;
+  }
+  const sprigs=[
+    {root:[161,303],tip:[75,188],phase:.4},
+    {root:[180,317],tip:[263,265],phase:2.1},
+    {root:[179,270],tip:[240,142],phase:4.2}
+  ];
+  function tinyFlowers(t){
+    const show=ease((t-3.3)/2.2);if(show<=0)return;
+    for(const s of sprigs){
+      const sway=motion.matches?0:Math.sin(t*.65+s.phase)*1.2;
+      const tx=lerp(s.root[0],s.tip[0]+sway,show),ty=lerp(s.root[1],s.tip[1],show);
+      line(...s.root,tx,ty,'#345044');
+      for(let j=0;j<5;j++){
+        const at=.48+j*.12,side=j%2?1:-1;
+        const bx=lerp(s.root[0],tx,at),by=lerp(s.root[1],ty,at);
+        const x=bx+side*(6+j%3*3)*show,y=by-(5+j%2*3)*show;
+        line(bx,by,x,y,'#4c6953');
+        if(show>.7){
+          rect(x-2,y-1,2,2,'#b59bab');rect(x+1,y,2,2,'#cfbcc6');
+          rect(x,y-2,2,2,'#eee0df');rect(x-1,y+1,2,2,'#f5e8e2');rect(x,y,1,1,'#d6b77c');
+        }
+      }
+    }
+  }
+  function dew(t){
+    if(t<5)return;
+    for(const [index,u,side] of [[0,.51,1],[2,.27,-1],[3,.51,-1]]){
+      const p=stemPoint(flowers[index],u,t),x=p[0]+side*10,y=p[1]-12;
+      rect(x,y,2,3,'#82a8a1');rect(x,y,1,1,'#d8e4d5');rect(x+1,y+2,1,1,'#4a7872');
+      if(!motion.matches&&Math.sin(t*.75+index*2)>.98)rect(x-1,y-1,1,1,'#f7f1df');
+    }
+  }
+  function ribbon(t){
+    const show=ease((t-5.3)/1.3);if(show<=0)return;
+    const x=172,y=339;
+    shape([[-1,0],[-12,-7],[-15,-5],[-14,2],[-9,5],[0,2]],x,y,0,show,show,pink.outline);
+    shape([[1,0],[11,-7],[15,-5],[14,2],[8,5],[0,2]],x,y,0,show,show,pink.outline);
+    shape([[-2,0],[-11,-4],[-12,0],[-8,2]],x,y,0,show,show,pink.light);
+    shape([[2,0],[11,-4],[12,0],[7,2]],x,y,0,show,show,pink.mid);
+    shape([[-2,2],[-7,15],[-3,13],[0,16],[2,3]],x,y,0,show,show,pink.mid);
+    shape([[2,2],[5,15],[8,12],[11,12],[5,1]],x,y,0,show,show,pink.dark);
+    rect(x-2,y-1,5,5,pink.dark);rect(x-1,y,3,2,pink.light);
+  }
+  function butterflies(t){
+    if(t<8.5)return;
+    const appear=ease((t-8.5)/1.5);
+    for(let i=0;i<2;i++){
+      const phase=i*3.2,elapsed=motion.matches?3:t-8.5;
+      const x=i===0?71+Math.sin(elapsed*.39)*20:269+Math.sin(elapsed*.32+phase)*12;
+      const y=i===0?115+Math.sin(elapsed*.67)*15:203+Math.cos(elapsed*.49+phase)*21;
+      const flap=motion.matches?1:.35+.65*Math.abs(Math.sin(elapsed*3.5+phase));
+      const wing=i===0?'#cfacd9':'#efb4c9',edge=i===0?'#786087':'#a26585';
+      ctx.globalAlpha=appear;
+      for(const side of [-1,1]){
+        shape([[0,0],[side*4,-5],[side*7,-4],[side*7,-1],[side*4,1],[side*5,4],[side*2,5],[0,2]],x,y,0,flap,1,edge);
+        shape([[side,0],[side*4,-3],[side*5,-2],[side*3,0],[side*3,3],[side,2]],x,y,0,flap,1,wing);
+        rect(x+side*3*flap,y-2,1,1,'#f6e1e3');
+      }
+      rect(x,y-2,1,6,'#bda1a1');rect(x-1,y-4,1,1,'#bda1a1');rect(x+1,y-4,1,1,'#bda1a1');
+    }
+    ctx.globalAlpha=1;
+  }
+  function fallingPetals(t){
+    if(motion.matches||t<11)return;
+    for(let i=0;i<3;i++){
+      const elapsed=t-11-i*4;if(elapsed<0)continue;
+      const age=elapsed%17;if(age>8)continue;
+      const f=flowers[i%2?1:4],k=age/8;
+      const x=f.x+18+Math.sin(age*.9+i)*10+age*(i%2?-2:2),y=f.y+10+age*14;
+      ctx.globalAlpha=ease(age*2)*(1-ease((k-.7)/.3))*.8;
+      shape([[0,-3],[-2,-1],[-2,2],[0,4],[3,1],[2,-2]],x,y,Math.sin(age*.8+i)*.7,.55+.45*Math.abs(Math.cos(age)),1,pink.mid);
+      rect(x,y-1,1,2,pink.light);
+    }
+    ctx.globalAlpha=1;
+  }
+  function render(){
+    const t=motion.matches?12:time;
+    drawNight(t);
+    ctx.imageSmoothingEnabled=false;ctx.clearRect(0,0,W,H);
+    ctx.globalAlpha=1;
+    tinyFlowers(t);
+    flowers.forEach((f,i)=>stem(f,i,t));
+    leaf(169,348,-1,1.7,ease((t-.8)/2));leaf(173,348,1,1.6,ease((t-1)/2));
+    for(const f of flowers){
+      const appearance=ease((t-1.8)/.8);if(appearance<=0)continue;
+      const growth=ease(t/2.5),x=f.x+sway(f,t),y=lerp(357,f.y,growth),open=ease((t-f.start)/3.2);
+      if(f.kind==='bud'){bud(f,x,y,appearance);continue;}
+      ctx.globalAlpha=appearance;
+      if(f.kind==='lily')lily(f,x,y,open);else rose(f,x,y,open);
+      ctx.globalAlpha=1;
+    }
+    dew(t);ribbon(t);fallingPetals(t);butterflies(t);
+    for(let i=sparks.length-1;i>=0;i--){
+      const p=sparks[i],age=time-p.born;if(age>p.life){sparks.splice(i,1);continue;}
+      ctx.globalAlpha=(1-age/p.life)**2;
+      const x=p.x+p.vx*age,y=p.y+p.vy*age-age*age*6;
+      if(i%4===0)pixelStar(x,y,1,'#ffdaec');else rect(x,y,1,1,'#fff0c8');
+    }
+    ctx.globalAlpha=1;phrase.classList.toggle('visible',t>=8.1);
+    canvas.dataset.state=paused?'paused':motion.matches?'still':t<8.1?'blooming':'bloomed';
+  }
+  function frame(now){if(last!==null)time+=Math.min((now-last)/1000,.1);last=now;render();raf=requestAnimationFrame(frame);}
+  function sync(){if(raf!==null)cancelAnimationFrame(raf);raf=null;last=null;render();if(!paused&&!motion.matches&&!document.hidden)raf=requestAnimationFrame(frame);}
+  function replay(){time=0;sparks.length=0;paused=false;phrase.classList.remove('visible');sync();}
+  canvas.addEventListener('pointerdown',e=>{
+    if(motion.matches)return;
+    const box=canvas.getBoundingClientRect(),x=(e.clientX-box.left)/box.width*W,y=(e.clientY-box.top)/box.height*H;
+    if(sparks.length>120)sparks.splice(0,20);
+    for(let i=0;i<20;i++){const a=random()*TAU,speed=8+random()*18;sparks.push({x,y,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed-5,born:time,life:1.3+random()*.9});}
+    render();
+  });
+  window.addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();paused=!paused;sync();}if(e.code==='Enter')replay();});
+  document.addEventListener('visibilitychange',sync);motion.addEventListener('change',()=>{sparks.length=0;sync();});
+  window.addEventListener('resize',()=>{prepareNight();render();});
+  prepareNight();
+  sync();
+})();
+</script>
+</body>
+</html>
