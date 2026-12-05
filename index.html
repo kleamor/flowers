@@ -15,18 +15,30 @@
   .hotspot{position:fixed;z-index:3;display:block;margin:0;padding:0;border:0;background:transparent;cursor:pointer;touch-action:manipulation;border-radius:50%}
   .hotspot[hidden]{display:none}.hotspot:focus-visible{outline:1px dashed #e8bfd8;outline-offset:3px}
   .hotspot:disabled{cursor:default}.butterfly-hit{z-index:5}.petal-hit{z-index:4}
+  .scene-controls{position:fixed;left:max(16px,env(safe-area-inset-left));top:max(16px,env(safe-area-inset-top));z-index:6;display:flex;gap:8px}
+  .scene-controls button{font:13px/1.5 Consolas,'Courier New',monospace;color:#ead3e1;background:#131a2b99;border:1px solid #b395b333;border-radius:3px;padding:8px 11px;cursor:pointer;min-height:38px}
+  .scene-controls button:hover{background:#34283fbb}.scene-controls button:focus-visible{outline:1px dashed #f3cadf;outline-offset:3px}
+  #moon-hit{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+  .dew-hit{z-index:3}
 </style>
 </head>
 <body>
 <canvas id="night" aria-hidden="true"></canvas>
 <canvas id="flowers" width="340" height="400" tabindex="0" role="img" aria-label="Пиксельный букет розовых лилий и белых роз с маленькими цветочками, росой и бантиком. Рядом порхают две бабочки и падают лепестки. Касание создаёт искорки. Пробел — пауза, Enter — повтор."></canvas>
 <p class="phrase" id="phrase">Көздерің сенің сондай әп-әдемі</p>
-<button id="moon-hit" class="hotspot" aria-label="Нажать на месяц — запустить звездопад" lang="ru"></button>
+<div class="scene-controls" lang="ru">
+  <button id="dawn-toggle" aria-pressed="false" aria-label="Начать переход к рассвету">Рассвет</button>
+  <button id="music-toggle" aria-pressed="false" aria-label="Включить тихую мелодию">♫ Звук выкл.</button>
+</div>
+<button id="moon-hit" class="hotspot" aria-label="Месяц: нажмите для звездопада, удерживайте и отпустите для звезды желания" lang="ru"></button>
 <button id="butterfly-0" class="hotspot butterfly-hit" aria-label="Бабочка 1 — полететь к цветку" lang="ru" hidden></button>
 <button id="butterfly-1" class="hotspot butterfly-hit" aria-label="Бабочка 2 — полететь к цветку" lang="ru" hidden></button>
 <button id="petal-0" class="hotspot petal-hit" aria-label="Поймать лепесток 1 — получить сердечко" lang="ru" hidden></button>
 <button id="petal-1" class="hotspot petal-hit" aria-label="Поймать лепесток 2 — получить сердечко" lang="ru" hidden></button>
 <button id="petal-2" class="hotspot petal-hit" aria-label="Поймать лепесток 3 — получить сердечко" lang="ru" hidden></button>
+<button id="dew-0" class="hotspot dew-hit" aria-label="Лист 1 — скатить капельку росы" lang="ru" hidden></button>
+<button id="dew-1" class="hotspot dew-hit" aria-label="Лист 2 — скатить капельку росы" lang="ru" hidden></button>
+<button id="dew-2" class="hotspot dew-hit" aria-label="Лист 3 — скатить капельку росы" lang="ru" hidden></button>
 <span class="sr-only" lang="ru">Нажмите на бабочку, лепесток или месяц. Можно выбрать их клавишей Tab и активировать Enter. Enter на самом букете повторяет распускание, пробел приостанавливает анимацию.</span>
 <script>
 'use strict';
@@ -35,6 +47,7 @@
   const canvas=document.getElementById('flowers'),ctx=canvas.getContext('2d');
   const nightCanvas=document.getElementById('night'),nightCtx=nightCanvas.getContext('2d');
   const sky=document.createElement('canvas'),skyCtx=sky.getContext('2d');
+  const dawnSky=document.createElement('canvas'),dawnCtx=dawnSky.getContext('2d');
   const phrase=document.getElementById('phrase'),motion=matchMedia('(prefers-reduced-motion: reduce)');
   const W=340,H=400,PI=Math.PI,TAU=PI*2;
   const clamp=x=>Math.max(0,Math.min(1,x));
@@ -48,6 +61,11 @@
   const moonButton=document.getElementById('moon-hit');
   const butterflyButtons=[0,1].map(i=>document.getElementById('butterfly-'+i));
   const petalButtons=[0,1,2].map(i=>document.getElementById('petal-'+i));
+  const dewButtons=[0,1,2].map(i=>document.getElementById('dew-'+i));
+  const dawnButton=document.getElementById('dawn-toggle'),musicButton=document.getElementById('music-toggle');
+  const dewLeaves=[[0,.51,1],[2,.27,-1],[3,.51,-1]],dewRuns=[null,null,null];
+  let wish=null,moonHold=null,suppressMoonClick=false;
+  let dawnFrom=0,dawnTo=0,dawnStarted=0,autoDawn=true;
   const flights=[null,null],flightCounts=[0,0],caughtCycles=[-1,-1,-1],hearts=[];
   let showerStart=null,flowerBounds;
   const sceneTime=()=>motion.matches?12:time;
@@ -193,8 +211,9 @@
   function prepareNight(){
     const pixel=Math.max(2.5,innerWidth/720);
     skyW=Math.max(1,Math.ceil(innerWidth/pixel));skyH=Math.max(1,Math.ceil(innerHeight/pixel));
-    sky.width=nightCanvas.width=skyW;sky.height=nightCanvas.height=skyH;
+    sky.width=dawnSky.width=nightCanvas.width=skyW;sky.height=dawnSky.height=nightCanvas.height=skyH;
     const image=skyCtx.createImageData(skyW,skyH),data=image.data;
+    const morning=dawnCtx.createImageData(skyW,skyH),morningData=morning.data;
     const bayer=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
     for(let y=0;y<skyH;y++)for(let x=0;x<skyW;x++){
       const nx=x/skyW,ny=y/skyH;
@@ -205,8 +224,17 @@
       const at=(y*skyW+x)*4;
       for(let c=0;c<3;c++)data[at+c]=Math.round((colors[c]+dither)/2)*2;
       data[at+3]=255;
+      const roseGlow=Math.exp(-(((ny-.72)/.27)**2));
+      const morningColors=[43+ny*71+roseGlow*47,37+ny*37+roseGlow*32,72+ny*25+roseGlow*26];
+      for(let c=0;c<3;c++)morningData[at+c]=Math.round((morningColors[c]+dither)/2)*2;
+      morningData[at+3]=255;
     }
     skyCtx.putImageData(image,0,0);
+    dawnCtx.putImageData(morning,0,0);
+    const sunX=Math.round(skyW*.23),sunY=Math.round(skyH*.825),sunR=Math.min(25,skyH*.07);
+    for(let y=-Math.ceil(sunR);y<=sunR;y++)for(let x=-Math.ceil(sunR);x<=sunR;x++){
+      if(x*x+y*y<=sunR*sunR){dawnCtx.fillStyle=y<0?'#e6aca9':'#d8949b';dawnCtx.fillRect(sunX+x,sunY+y,1,1);}
+    }
     // Маленький пиксельный месяц, приглушённый, чтобы не спорить с цветами.
     const mx=Math.round(skyW*.82),my=Math.round(skyH*.13),r=Math.max(6,Math.min(12,skyH*.033));
     for(let y=-Math.ceil(r);y<=r;y++)for(let x=-Math.ceil(r);x<=r;x++){
@@ -222,19 +250,55 @@
         ridge.push([x,y]);
       }
       ridge.push([skyW,skyH]);polygon(ridge,layer?'#0b1922':'#12232e',skyCtx);
+      polygon(ridge,layer?'#40374e':'#694d68',dawnCtx);
     }
     for(let i=0;i<64;i++){
       const nx=(i+.5)/64,edge=Math.abs(nx-.5)*2;
       const height=(.018+edge**2*.11)*skyH*(.55+(Math.sin(i*7.3)+1)*.3);
       const x=nx*skyW,base=skyH+2,lean=Math.sin(i*5.7)*height*.25;
       polygon([[x-2,base],[x+lean*.3,base-height*.55],[x+lean,base-height],[x+2,base]],i%3?'#142a2e':'#1b3234',skyCtx);
+      polygon([[x-2,base],[x+lean*.3,base-height*.55],[x+lean,base-height],[x+2,base]],i%3?'#33434b':'#4d535c',dawnCtx);
       if(i%5===0&&edge>.4){
         polygon([[x,base-height*.2],[x-9,base-height*.46],[x-5,base-height*.48],[x+1,base-height*.27]],'#192e32',skyCtx);
+        polygon([[x,base-height*.2],[x-9,base-height*.46],[x-5,base-height*.48],[x+1,base-height*.27]],'#40505a',dawnCtx);
       }
     }
     nightCtx.imageSmoothingEnabled=false;
     positionHit(moonButton,mx/skyW*innerWidth,my/skyH*innerHeight,Math.max(24,(r+4)/skyW*innerWidth));
     flowerBounds=canvas.getBoundingClientRect();
+  }
+  function dawnAmount(){
+    if(autoDawn&&!motion.matches&&time>=35){autoDawn=false;dawnFrom=0;dawnTo=1;dawnStarted=35;}
+    return motion.matches?dawnTo:lerp(dawnFrom,dawnTo,ease((time-dawnStarted)/24));
+  }
+  function drawWish(){
+    moonButton.dataset.wish=wish?'flying':moonHold?'charging':'idle';
+    if(moonHold){
+      const charge=clamp((performance.now()-moonHold.since)/1600);
+      nightCtx.fillStyle='#e6bad9';nightCtx.globalAlpha=.3+charge*.5;
+      for(let i=0;i<Math.floor(charge*14);i++){
+        const a=i/14*TAU,r=Math.max(10,skyH*.045);
+        nightCtx.fillRect(Math.round(skyW*.82+Math.cos(a)*r),Math.round(skyH*.13+Math.sin(a)*r),1,1);
+      }
+    }
+    if(wish){
+      const age=motion.matches?1.2:time-wish.born;
+      if(age>3.2){wish=null;moonButton.dataset.wish='idle';}
+      else{
+        const u=clamp(age/3.2),x=(.82-u*.66)*skyW,y=(.13+u*.41)*skyH;
+        const opacity=motion.matches?.9:ease(age*4)*(1-ease((u-.78)/.22));
+        if(!motion.matches)for(let j=1;j<27;j++){
+          nightCtx.globalAlpha=opacity*(1-j/27)*.65;nightCtx.fillStyle=j%3?'#d8b3d9':'#ffe4cd';
+          nightCtx.fillRect(Math.round(x+j*1.8),Math.round(y-j*.9),2,1);
+        }
+        nightCtx.globalAlpha=opacity;nightCtx.fillStyle='#ffe9ca';
+        const size=2+Math.round(wish.power*2);
+        nightCtx.fillRect(Math.round(x-size),Math.round(y),size*2+1,1);
+        nightCtx.fillRect(Math.round(x),Math.round(y-size),1,size*2+1);
+        nightCtx.fillStyle='#fff6e3';nightCtx.fillRect(Math.round(x)-1,Math.round(y)-1,3,3);
+      }
+    }
+    nightCtx.globalAlpha=1;
   }
   function drawShower(){
     if(showerStart===null){moonButton.disabled=false;return;}
@@ -255,11 +319,17 @@
     nightCtx.globalAlpha=1;
   }
   function drawNight(t){
+    const dawn=dawnAmount();
     nightCtx.globalAlpha=1;nightCtx.drawImage(sky,0,0);
+    if(dawn>0){nightCtx.globalAlpha=dawn;nightCtx.drawImage(dawnSky,0,0);}
+    nightCanvas.dataset.phase=dawn===0?'night':dawn===1?'dawn':'transition';
+    dawnButton.textContent=dawnTo?'Ночь':'Рассвет';
+    dawnButton.setAttribute('aria-pressed',String(!!dawnTo));
+    dawnButton.setAttribute('aria-label',dawnTo?'Вернуть ночное небо':'Начать переход к рассвету');
     for(const s of stars){
       // В центре неба звёзды тише, чтобы букет читался ясно.
       const center=Math.abs(s.x-.5)<.17&&s.y>.17?.45:1;
-      const shimmer=motion.matches?.45:.27+(Math.sin(t*.42+s.phase)+1)*.17;
+      const shimmer=(motion.matches?.45:.27+(Math.sin(t*.42+s.phase)+1)*.17)*(1-dawn);
       nightCtx.globalAlpha=shimmer*center;
       const x=Math.round(s.x*skyW),y=Math.round(s.y*skyH);
       nightCtx.fillStyle=s.bright?'#e8cfdc':'#9ea7c7';nightCtx.fillRect(x,y,1,1);
@@ -270,12 +340,15 @@
     for(const f of fireflies){
       const shift=motion.matches?0:t;
       const x=Math.round(f.x*skyW+Math.sin(shift*.21+f.phase)*4),y=Math.round(f.y*skyH+Math.cos(shift*.3+f.phase)*3);
-      const glow=motion.matches?.25:.08+(Math.sin(shift*.6+f.phase)+1)*.16;
+      const glow=(motion.matches?.25:.08+(Math.sin(shift*.6+f.phase)+1)*.16)*(1-dawn*.92);
       nightCtx.globalAlpha=glow*.17;nightCtx.fillStyle='#d2d49c';nightCtx.fillRect(x-1,y-1,3,3);
       nightCtx.globalAlpha=glow;nightCtx.fillStyle='#dfdfb4';nightCtx.fillRect(x,y,1,1);
     }
     nightCtx.globalAlpha=1;
     drawShower();
+    drawWish();
+    moonButton.hidden=dawn>.88;
+    moonButton.disabled=!motion.matches&&(showerStart!==null||wish!==null);
   }
   const sprigs=[
     {root:[161,303],tip:[75,188],phase:.4},
@@ -301,12 +374,32 @@
     }
   }
   function dew(t){
-    if(t<5)return;
-    for(const [index,u,side] of [[0,.51,1],[2,.27,-1],[3,.51,-1]]){
+    if(t<5){dewButtons.forEach(b=>b.hidden=true);return;}
+    dewLeaves.forEach(([index,u,side],i)=>{
       const p=stemPoint(flowers[index],u,t),x=p[0]+side*10,y=p[1]-12;
-      rect(x,y,2,3,'#82a8a1');rect(x,y,1,1,'#d8e4d5');rect(x+1,y+2,1,1,'#4a7872');
-      if(!motion.matches&&Math.sin(t*.75+index*2)>.98)rect(x-1,y-1,1,1,'#f7f1df');
-    }
+      flowerHit(dewButtons[i],x,y,10);
+      const run=dewRuns[i],age=run?time-run.born:0;
+      if(run&&!motion.matches&&age>2.8)dewRuns[i]=null;
+      dewButtons[i].disabled=!!dewRuns[i]&&!motion.matches;
+      dewButtons[i].dataset.state=dewRuns[i]?'rolling':'ready';
+      if(!dewRuns[i]){
+        rect(x,y,2,3,'#82a8a1');rect(x,y,1,1,'#d8e4d5');rect(x+1,y+2,1,1,'#4a7872');
+        if(!motion.matches&&Math.sin(t*.75+index*2)>.98)rect(x-1,y-1,1,1,'#f7f1df');
+      }else{
+        const a=motion.matches?.85:age,slide=ease(a/.75),fall=Math.max(0,a-.75);
+        const dx=run.x+side*8*slide+side*fall*2,dy=run.y+4*slide+fall*fall*35;
+        if(a<2){
+          ctx.globalAlpha=1-ease((a-1.25)/.75);
+          rect(dx,dy,2,3,'#8bbfbe');rect(dx,dy,1,1,'#e3f0e4');rect(dx+1,dy+2,1,1,'#568c99');
+        }else if(a<2.5){
+          const spread=(a-2)*16,ground=run.y+59;
+          ctx.globalAlpha=1-(a-2)*2;
+          rect(run.x+side*10-spread,ground-spread*.25,1,1,'#b5d9d2');
+          rect(run.x+side*10+spread,ground-spread*.4,1,1,'#b5d9d2');
+        }
+        ctx.globalAlpha=1;
+      }
+    });
   }
   function ribbon(t){
     const show=ease((t-5.3)/1.3);if(show<=0)return;
@@ -405,6 +498,65 @@
     }
     ctx.globalAlpha=1;
   }
+  // Небольшая оригинальная мелодия синтезируется локально; звук создаётся только после нажатия.
+  let audio=null,master=null,musicWanted=false,musicTimer=null,musicSession=0,noteIndex=0,nextNote=0;
+  const voices=new Set();
+  const melody=[74,78,81,78,76,74,71,null,74,78,83,81,78,76,74,null,71,74,78,76,74,71,69,null,74,76,78,81,78,76,74,null];
+  function musicLabel(state){
+    musicButton.dataset.state=state;
+    musicButton.setAttribute('aria-pressed',String(musicWanted));
+    musicButton.setAttribute('aria-label',musicWanted?'Выключить тихую мелодию':'Включить тихую мелодию');
+    musicButton.textContent=musicWanted?'♫ Звук вкл.':'♫ Звук выкл.';
+  }
+  function stopVoices(){
+    if(musicTimer!==null)clearTimeout(musicTimer);musicTimer=null;
+    for(const voice of voices){try{voice.osc.stop();}catch{}voice.osc.disconnect();voice.gain.disconnect();}
+    voices.clear();
+  }
+  function tone(midi,start,length,volume){
+    const osc=audio.createOscillator(),gain=audio.createGain(),voice={osc,gain};
+    osc.type='sine';osc.frequency.setValueAtTime(440*2**((midi-69)/12),start);
+    gain.gain.setValueAtTime(0,start);gain.gain.linearRampToValueAtTime(volume,start+.08);
+    gain.gain.exponentialRampToValueAtTime(.0001,start+length);
+    osc.connect(gain);gain.connect(master);voices.add(voice);
+    osc.onended=()=>{voices.delete(voice);osc.disconnect();gain.disconnect();};
+    osc.start(start);osc.stop(start+length+.04);
+  }
+  function scheduleMusic(session){
+    if(session!==musicSession||!musicWanted||paused||document.hidden)return;
+    while(nextNote<audio.currentTime+.22){
+      const step=noteIndex%melody.length,note=melody[step];
+      if(note!==null){tone(note,nextNote,1.45,.075);tone(note+12,nextNote,1.05,.009);}
+      if(step%4===0)tone([50,55,57,54][Math.floor(step/8)],nextNote,2.0,.045);
+      nextNote+=.56;noteIndex++;
+    }
+    musicTimer=setTimeout(()=>scheduleMusic(session),100);
+  }
+  async function syncMusic(){
+    const session=++musicSession;stopVoices();
+    if(!musicWanted||paused||document.hidden){
+      musicLabel(musicWanted?'paused':'off');
+      if(audio&&audio.state==='running')await audio.suspend();
+      return;
+    }
+    try{
+      if(!audio){
+        const Audio=window.AudioContext||window.webkitAudioContext;
+        if(!Audio)throw new Error('Audio unavailable');
+        audio=new Audio();master=audio.createGain();master.gain.value=.18;master.connect(audio.destination);
+      }
+      await audio.resume();
+      if(session!==musicSession){if(!musicWanted||paused||document.hidden)await audio.suspend();return;}
+      nextNote=audio.currentTime+.04;musicLabel('playing');scheduleMusic(session);
+    }catch{
+      if(session!==musicSession)return;
+      stopVoices();musicWanted=false;musicLabel('off');
+      musicButton.textContent='Звук недоступен';musicButton.setAttribute('aria-label','Браузер не смог включить звук. Нажмите, чтобы попробовать снова.');
+      musicButton.dataset.state='unavailable';
+    }
+  }
+  musicButton.addEventListener('click',async()=>{musicWanted=!musicWanted;await syncMusic();});
+  musicLabel('off');
   function render(){
     const t=motion.matches?12:time;
     drawNight(t);
@@ -432,13 +584,54 @@
     canvas.dataset.state=paused?'paused':motion.matches?'still':t<8.1?'blooming':'bloomed';
   }
   function frame(now){if(last!==null)time+=Math.min((now-last)/1000,.1);last=now;render();raf=requestAnimationFrame(frame);}
-  function sync(){if(raf!==null)cancelAnimationFrame(raf);raf=null;last=null;render();if(!paused&&!motion.matches&&!document.hidden)raf=requestAnimationFrame(frame);}
+  function sync(){if(raf!==null)cancelAnimationFrame(raf);raf=null;last=null;render();if(!paused&&!motion.matches&&!document.hidden)raf=requestAnimationFrame(frame);void syncMusic();}
   function resetSurprises(){
     flights.fill(null);flightCounts.fill(0);caughtCycles.fill(-1);hearts.length=0;showerStart=null;
+    dewRuns.fill(null);wish=null;moonHold=null;suppressMoonClick=false;
     moonButton.disabled=false;butterflyButtons.forEach(b=>b.disabled=false);
   }
-  function replay(){time=0;sparks.length=0;resetSurprises();paused=false;phrase.classList.remove('visible');sync();}
+  function replay(){time=0;sparks.length=0;resetSurprises();dawnFrom=dawnTo=dawnStarted=0;autoDawn=true;paused=false;phrase.classList.remove('visible');sync();}
+  dawnButton.addEventListener('click',()=>{
+    const current=dawnAmount();autoDawn=false;dawnFrom=current;dawnTo=dawnTo?0:1;dawnStarted=time;
+    moonHold=null;render();
+  });
+  dewButtons.forEach((button,i)=>button.addEventListener('click',()=>{
+    if(sceneTime()<5||dewRuns[i]&&!motion.matches)return;
+    const [index,u,side]=dewLeaves[i],p=stemPoint(flowers[index],u,sceneTime());
+    dewRuns[i]={x:p[0]+side*10,y:p[1]-12,born:time};render();
+  }));
+  function beginMoonHold(kind,id){
+    if(moonButton.disabled||moonHold)return;
+    suppressMoonClick=false;moonHold={kind,id,since:performance.now()};render();
+  }
+  function endMoonHold(cancelled=false){
+    if(!moonHold)return;
+    const held=performance.now()-moonHold.since;moonHold=null;
+    if(cancelled){suppressMoonClick=true;render();return;}
+    if(held>=650){
+      suppressMoonClick=true;showerStart=null;wish={born:time,power:clamp(held/2200)};
+    }
+    render();
+  }
+  moonButton.addEventListener('pointerdown',event=>{
+    if(event.button!==undefined&&event.button!==0)return;
+    beginMoonHold('pointer',event.pointerId);moonButton.setPointerCapture(event.pointerId);
+  });
+  moonButton.addEventListener('pointerup',event=>{if(moonHold?.kind==='pointer'&&moonHold.id===event.pointerId)endMoonHold();});
+  moonButton.addEventListener('pointercancel',()=>endMoonHold(true));
+  moonButton.addEventListener('lostpointercapture',()=>{if(moonHold?.kind==='pointer')endMoonHold(true);});
+  moonButton.addEventListener('contextmenu',event=>event.preventDefault());
+  moonButton.addEventListener('keydown',event=>{
+    if(event.code!=='Space'&&event.code!=='Enter')return;
+    event.preventDefault();if(!event.repeat)beginMoonHold('key',event.code);
+  });
+  moonButton.addEventListener('keyup',event=>{
+    if(moonHold?.kind!=='key'||moonHold.id!==event.code)return;
+    event.preventDefault();endMoonHold();moonButton.click();
+  });
+  moonButton.addEventListener('blur',()=>{if(moonHold)endMoonHold(true);});
   moonButton.addEventListener('click',()=>{
+    if(suppressMoonClick){suppressMoonClick=false;return;}
     if(showerStart!==null&&!motion.matches&&time-showerStart<5.3)return;
     showerStart=time;render();
   });
@@ -466,7 +659,8 @@
     if(e.code==='Space'){e.preventDefault();paused=!paused;sync();}
     if(e.code==='Enter')replay();
   });
-  document.addEventListener('visibilitychange',sync);motion.addEventListener('change',()=>{sparks.length=0;resetSurprises();sync();});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)endMoonHold(true);sync();});
+  motion.addEventListener('change',()=>{sparks.length=0;resetSurprises();sync();});
   window.addEventListener('resize',()=>{prepareNight();render();});
   prepareNight();
   sync();

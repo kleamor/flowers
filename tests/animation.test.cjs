@@ -7,8 +7,10 @@ const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const source = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
-function start({ reduced = false, width = 1105, height = 893 } = {}) {
-  const listeners = {}, elements = new Map();
+function start({ reduced = false, width = 1105, height = 893, audioFails = false } = {}) {
+  const listeners = {}, documentListeners = {}, elements = new Map(),timers=new Map();
+  const sound={contexts:0,started:0,stopped:0,resumes:0,suspends:0};
+  let timerId=0;
   let pending = null, clock = 0;
   const media = { matches: reduced, addEventListener() {} };
   const noop = (...args) => {
@@ -18,22 +20,36 @@ function start({ reduced = false, width = 1105, height = 893 } = {}) {
     createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) })
   }, { get: (object, key) => key in object ? object[key] : noop, set: () => true });
   function element(id = '') {
-    const events = {}, classes = new Set();
+    const events = {}, classes = new Set(),attributes=new Map();
     return {
-      id, tagName: /hit|butterfly-|petal-/.test(id) ? 'BUTTON' : 'CANVAS',
+      id, tagName: /hit|butterfly-|petal-|dew-|toggle/.test(id) ? 'BUTTON' : 'CANVAS',
       dataset: {}, style: {}, disabled: false, hidden: false,
       classList: { toggle: (name, on) => on ? classes.add(name) : classes.delete(name), remove: name => classes.delete(name), contains: name => classes.has(name) },
       addEventListener: (name, fn) => { events[name] = fn; },
-      click() { if (!this.disabled && !this.hidden) events.click?.({ target: this }); },
+      setAttribute: (name,value)=>attributes.set(name,value),getAttribute:name=>attributes.get(name),
+      setPointerCapture:()=>{},
+      emit(name,props={}) { return events[name]?.({target:this,preventDefault(){},...props}); },
+      click() { if (!this.disabled && !this.hidden) return events.click?.({ target: this }); },
       getContext: () => context(),
       getBoundingClientRect: () => ({ left: 200, top: 30, width: 510, height: 600 })
     };
   }
+  class FakeAudio {
+    constructor(){sound.contexts++;this.state='suspended';this.destination={};}
+    get currentTime(){return clock/1000;}
+    async resume(){if(audioFails)throw new Error('Audio blocked');this.state='running';sound.resumes++;}
+    async suspend(){this.state='suspended';sound.suspends++;}
+    createGain(){return {gain:{value:0,setValueAtTime:noop,linearRampToValueAtTime:noop,exponentialRampToValueAtTime:noop},connect:noop,disconnect:noop};}
+    createOscillator(){return {frequency:{setValueAtTime:noop},connect:noop,disconnect:noop,start:()=>sound.started++,stop:()=>sound.stopped++};}
+  }
   const get = id => { if (!elements.has(id)) elements.set(id, element(id)); return elements.get(id); };
   const sandbox = {
     innerWidth: width, innerHeight: height,
-    document: { hidden: false, getElementById: get, createElement: () => element(), addEventListener: () => {} },
-    window: { addEventListener: (name, fn) => { listeners[name] = fn; } },
+    document: { hidden: false, getElementById: get, createElement: () => element(), addEventListener: (name,fn)=>documentListeners[name]=fn },
+    window: { AudioContext:FakeAudio,addEventListener: (name, fn) => { listeners[name] = fn; } },
+    performance:{now:()=>clock},
+    setTimeout:(fn,delay)=>{const id=++timerId;timers.set(id,{fn,at:clock+delay});return id;},
+    clearTimeout:id=>timers.delete(id),
     matchMedia: () => media,
     requestAnimationFrame: fn => { pending = fn; return 1; },
     cancelAnimationFrame: () => { pending = null; }
@@ -43,12 +59,13 @@ function start({ reduced = false, width = 1105, height = 893 } = {}) {
     for (let i = 0; i < Math.ceil(seconds * 20); i++) {
       clock += 50;
       if (pending) { const callback = pending; pending = null; callback(clock); }
+      for(const [id,timer] of [...timers])if(timer.at<=clock){timers.delete(id);timer.fn();}
     }
   }
   function key(code, target = get('flowers')) {
     listeners.keydown({ code, target, preventDefault() {} });
   }
-  return { get, advance, key, hasFrame: () => pending !== null, resize: (w, h) => {
+  return { get, advance, key, sound, timers, hide: hidden=>{sandbox.document.hidden=hidden;documentListeners.visibilitychange();}, hasFrame: () => pending !== null, resize: (w, h) => {
     sandbox.innerWidth = w; sandbox.innerHeight = h; listeners.resize();
   } };
 }
@@ -75,6 +92,65 @@ test('all three surprises coexist and do not restart the bouquet', () => {
   assert.equal(moon.disabled, true);
   app.advance(2.5); assert.equal(moon.disabled, false);
   butterfly.click(); assert.equal(butterfly.dataset.state, 'flying');
+});
+
+test('holding the moon launches one wish; short press and cancellation remain distinct',()=>{
+  const app=start(),moon=app.get('moon-hit');
+  moon.emit('pointerdown',{pointerId:1,button:0});app.advance(1.1);
+  assert.equal(moon.dataset.wish,'charging');
+  moon.emit('pointerup',{pointerId:1});moon.click();
+  assert.equal(moon.dataset.wish,'flying');assert.equal(moon.disabled,true);
+  app.advance(3.5);assert.equal(moon.dataset.wish,'idle');assert.equal(moon.disabled,false);
+  moon.emit('pointerdown',{pointerId:2,button:0});app.advance(.1);moon.emit('pointerup',{pointerId:2});moon.click();
+  assert.equal(moon.dataset.wish,'idle');assert.equal(moon.disabled,true);
+  app.advance(5.5);
+  moon.emit('pointerdown',{pointerId:3,button:0});app.advance(1);moon.emit('pointercancel');
+  assert.equal(moon.dataset.wish,'idle');assert.equal(moon.disabled,false);
+  moon.emit('keydown',{code:'Space',repeat:false});app.advance(.8);moon.emit('keyup',{code:'Space'});
+  assert.equal(moon.dataset.wish,'flying');
+});
+
+test('dew slides once, reappears, and resets on replay',()=>{
+  const app=start();app.advance(6);const leaf=app.get('dew-0');
+  assert.equal(leaf.dataset.state,'ready');leaf.click();assert.equal(leaf.dataset.state,'rolling');assert.equal(leaf.disabled,true);
+  app.advance(3);assert.equal(leaf.dataset.state,'ready');assert.equal(leaf.disabled,false);
+  leaf.click();app.key('Enter');assert.equal(leaf.hidden,true);
+  app.advance(6);assert.equal(leaf.dataset.state,'ready');
+});
+
+test('dawn can be started, reversed, and does not override a manual choice',()=>{
+  const app=start();app.advance(9);
+  const toggle=app.get('dawn-toggle'),sky=app.get('night');
+  assert.equal(sky.dataset.phase,'night');toggle.click();app.advance(12);
+  assert.equal(sky.dataset.phase,'transition');app.advance(13);
+  assert.equal(sky.dataset.phase,'dawn');assert.equal(app.get('moon-hit').hidden,true);
+  toggle.click();app.advance(25);
+  assert.equal(sky.dataset.phase,'night');assert.equal(app.get('moon-hit').hidden,false);
+});
+
+test('reduced motion offers immediate dawn, dew, and wish without animation',()=>{
+  const app=start({reduced:true}),moon=app.get('moon-hit');
+  moon.emit('pointerdown',{pointerId:1});app.advance(1);moon.emit('pointerup',{pointerId:1});
+  assert.equal(moon.dataset.wish,'flying');assert.equal(app.hasFrame(),false);
+  app.get('dew-0').click();assert.equal(app.get('dew-0').dataset.state,'rolling');assert.equal(app.get('dew-0').disabled,false);
+  app.get('dawn-toggle').click();assert.equal(app.get('night').dataset.phase,'dawn');assert.equal(app.hasFrame(),false);
+});
+
+test('music is opt-in, pauses with visibility and animation, and stops on request',async()=>{
+  const app=start(),button=app.get('music-toggle');app.advance(.2);
+  assert.equal(app.sound.contexts,0);assert.equal(button.getAttribute('aria-pressed'),'false');
+  await button.click();assert.equal(button.dataset.state,'playing');assert.ok(app.sound.started>0);assert.equal(app.sound.contexts,1);
+  app.hide(true);await Promise.resolve();assert.equal(button.dataset.state,'paused');assert.equal(app.timers.size,0);
+  app.hide(false);await new Promise(setImmediate);assert.equal(button.dataset.state,'playing');
+  app.key('Space');await Promise.resolve();assert.equal(button.dataset.state,'paused');
+  await button.click();assert.equal(button.dataset.state,'off');assert.equal(app.timers.size,0);
+});
+
+test('an audio error leaves the visual scene usable',async()=>{
+  const app=start({audioFails:true});await app.get('music-toggle').click();
+  assert.equal(app.get('music-toggle').dataset.state,'unavailable');
+  assert.equal(app.get('music-toggle').getAttribute('aria-pressed'),'false');
+  assert.equal(app.hasFrame(),true);assert.equal(app.timers.size,0);
 });
 
 test('caught petals stay caught for their cycle; replay clears all surprises', () => {
