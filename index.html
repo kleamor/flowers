@@ -12,13 +12,22 @@
   #night{position:fixed;inset:0;left:0;top:0;width:100%;height:100%;transform:none;pointer-events:none;z-index:0}
   #flowers{z-index:1}
   .phrase{z-index:2;text-shadow:0 2px 0 #0b101e,0 0 14px #0b101e}
+  .hotspot{position:fixed;z-index:3;display:block;margin:0;padding:0;border:0;background:transparent;cursor:pointer;touch-action:manipulation;border-radius:50%}
+  .hotspot[hidden]{display:none}.hotspot:focus-visible{outline:1px dashed #e8bfd8;outline-offset:3px}
+  .hotspot:disabled{cursor:default}.butterfly-hit{z-index:5}.petal-hit{z-index:4}
 </style>
 </head>
 <body>
 <canvas id="night" aria-hidden="true"></canvas>
 <canvas id="flowers" width="340" height="400" tabindex="0" role="img" aria-label="Пиксельный букет розовых лилий и белых роз с маленькими цветочками, росой и бантиком. Рядом порхают две бабочки и падают лепестки. Касание создаёт искорки. Пробел — пауза, Enter — повтор."></canvas>
 <p class="phrase" id="phrase">Көздерің сенің сондай әп-әдемі</p>
-<span class="sr-only" lang="ru">Коснитесь экрана для пиксельных искорок. Enter повторяет распускание, пробел приостанавливает его.</span>
+<button id="moon-hit" class="hotspot" aria-label="Нажать на месяц — запустить звездопад" lang="ru"></button>
+<button id="butterfly-0" class="hotspot butterfly-hit" aria-label="Бабочка 1 — полететь к цветку" lang="ru" hidden></button>
+<button id="butterfly-1" class="hotspot butterfly-hit" aria-label="Бабочка 2 — полететь к цветку" lang="ru" hidden></button>
+<button id="petal-0" class="hotspot petal-hit" aria-label="Поймать лепесток 1 — получить сердечко" lang="ru" hidden></button>
+<button id="petal-1" class="hotspot petal-hit" aria-label="Поймать лепесток 2 — получить сердечко" lang="ru" hidden></button>
+<button id="petal-2" class="hotspot petal-hit" aria-label="Поймать лепесток 3 — получить сердечко" lang="ru" hidden></button>
+<span class="sr-only" lang="ru">Нажмите на бабочку, лепесток или месяц. Можно выбрать их клавишей Tab и активировать Enter. Enter на самом букете повторяет распускание, пробел приостанавливает анимацию.</span>
 <script>
 'use strict';
 (() => {
@@ -36,6 +45,20 @@
   const white={outline:'#806378',dark:'#b99aaf',mid:'#e1ccd2',light:'#fff0e9',cream:'#fff9ee'};
   let time=0,last=null,raf=null,paused=false;
   const sparks=[];
+  const moonButton=document.getElementById('moon-hit');
+  const butterflyButtons=[0,1].map(i=>document.getElementById('butterfly-'+i));
+  const petalButtons=[0,1,2].map(i=>document.getElementById('petal-'+i));
+  const flights=[null,null],flightCounts=[0,0],caughtCycles=[-1,-1,-1],hearts=[];
+  let showerStart=null,flowerBounds;
+  const sceneTime=()=>motion.matches?12:time;
+  function positionHit(button,x,y,radius){
+    button.style.left=(x-radius)+'px';button.style.top=(y-radius)+'px';
+    button.style.width=button.style.height=(radius*2)+'px';button.hidden=false;
+  }
+  function flowerHit(button,x,y,radius){
+    const b=flowerBounds;
+    positionHit(button,b.left+x/W*b.width,b.top+y/H*b.height,Math.max(18,radius*b.width/W));
+  }
   let seed=27121;
   function random(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}
   function rect(x,y,w,h,color){ctx.fillStyle=color;ctx.fillRect(Math.round(x),Math.round(y),Math.max(1,Math.round(w)),Math.max(1,Math.round(h)));}
@@ -165,6 +188,7 @@
   // Фон рисуется отдельно, на весь экран. Статичное небо кэшируется после изменения размера.
   const stars=Array.from({length:55},(_,i)=>({x:.04+random()*.92,y:.035+random()*.71,phase:random()*TAU,bright:i%13===0}));
   const fireflies=Array.from({length:7},(_,i)=>({x:i%2?.77+random()*.16:.07+random()*.16,y:.59+random()*.19,phase:random()*TAU}));
+  const meteors=Array.from({length:10},(_,i)=>({x:.28+random()*.65,y:.025+random()*.22,delay:i*.37,speed:.8+random()*.4}));
   let skyW=1,skyH=1;
   function prepareNight(){
     const pixel=Math.max(2.5,innerWidth/720);
@@ -209,6 +233,26 @@
       }
     }
     nightCtx.imageSmoothingEnabled=false;
+    positionHit(moonButton,mx/skyW*innerWidth,my/skyH*innerHeight,Math.max(24,(r+4)/skyW*innerWidth));
+    flowerBounds=canvas.getBoundingClientRect();
+  }
+  function drawShower(){
+    if(showerStart===null){moonButton.disabled=false;return;}
+    const elapsed=time-showerStart;
+    if(!motion.matches&&elapsed>5.3){showerStart=null;moonButton.disabled=false;return;}
+    moonButton.disabled=!motion.matches;
+    for(const m of meteors){
+      const age=motion.matches?.75:elapsed-m.delay;if(age<0||age>1.8)continue;
+      const k=age*m.speed,alpha=motion.matches?.6:Math.sin(age/1.8*PI)*.85;
+      const x=(m.x-k*.13)*skyW,y=(m.y+k*.11)*skyH;
+      if(!motion.matches)for(let j=12;j>0;j--){
+        nightCtx.globalAlpha=alpha*(1-j/13)*.65;nightCtx.fillStyle='#bda7d4';
+        nightCtx.fillRect(Math.round(x+j*1.5),Math.round(y-j*.85),2,1);
+      }
+      nightCtx.globalAlpha=alpha;nightCtx.fillStyle='#ffe5ed';
+      nightCtx.fillRect(Math.round(x),Math.round(y),2,1);nightCtx.fillRect(Math.round(x),Math.round(y)-1,1,3);
+    }
+    nightCtx.globalAlpha=1;
   }
   function drawNight(t){
     nightCtx.globalAlpha=1;nightCtx.drawImage(sky,0,0);
@@ -231,6 +275,7 @@
       nightCtx.globalAlpha=glow;nightCtx.fillStyle='#dfdfb4';nightCtx.fillRect(x,y,1,1);
     }
     nightCtx.globalAlpha=1;
+    drawShower();
   }
   const sprigs=[
     {root:[161,303],tip:[75,188],phase:.4},
@@ -274,14 +319,46 @@
     shape([[2,2],[5,15],[8,12],[11,12],[5,1]],x,y,0,show,show,pink.dark);
     rect(x-2,y-1,5,5,pink.dark);rect(x-1,y,3,2,pink.light);
   }
+  function flightPosition(flight,age,t){
+    const f=flowers[flight.flower],u=ease(age/2.8);
+    return {x:lerp(flight.x,f.x+sway(f,t)-5,u)+Math.sin(u*PI)*flight.curve,
+      y:lerp(flight.y,f.y-9,u)-Math.sin(u*PI)*31};
+  }
+  function butterflyPose(i,t){
+    const phase=i*3.2,elapsed=motion.matches?3:t-8.5,flight=flights[i];
+    if(flight){
+      const age=motion.matches?3:time-flight.born;
+      return {...flightPosition(flight,age,t),phase,elapsed,landed:age>=2.8,age};
+    }
+    return {x:i===0?71+Math.sin(elapsed*.39)*20:269+Math.sin(elapsed*.32+phase)*12,
+      y:i===0?115+Math.sin(elapsed*.67)*15:203+Math.cos(elapsed*.49+phase)*21,phase,elapsed,landed:false};
+  }
+  function flightTrail(i,t,pose){
+    const f=flights[i];if(!f)return;
+    if(motion.matches){
+      ctx.globalAlpha=.45;
+      pixelStar(pose.x-9,pose.y-3,1,'#f6d6ef');pixelStar(pose.x+9,pose.y+2,1,'#f6d6ef');
+    }else{
+      const fade=1-clamp((pose.age-2.8)/1.4);
+      for(let j=1;j<=18;j++){
+        const age=pose.age-j*.06;if(age<0||age>2.8)continue;
+        const p=flightPosition(f,age,t-j*.06);
+        ctx.globalAlpha=(1-j/20)*fade*.65;
+        if(j%4===0)pixelStar(p.x,p.y,1,'#ffe1ef');else rect(p.x,p.y,1,1,'#e6bfef');
+      }
+    }
+    ctx.globalAlpha=1;
+  }
   function butterflies(t){
-    if(t<8.5)return;
+    if(t<8.5){butterflyButtons.forEach(b=>b.hidden=true);return;}
     const appear=ease((t-8.5)/1.5);
     for(let i=0;i<2;i++){
-      const phase=i*3.2,elapsed=motion.matches?3:t-8.5;
-      const x=i===0?71+Math.sin(elapsed*.39)*20:269+Math.sin(elapsed*.32+phase)*12;
-      const y=i===0?115+Math.sin(elapsed*.67)*15:203+Math.cos(elapsed*.49+phase)*21;
-      const flap=motion.matches?1:.35+.65*Math.abs(Math.sin(elapsed*3.5+phase));
+      const pose=butterflyPose(i,t),{x,y,phase,elapsed,landed}=pose;
+      flightTrail(i,t,pose);
+      const flap=motion.matches?1:landed?.42+.15*Math.abs(Math.sin(time*.9+phase)):.35+.65*Math.abs(Math.sin(elapsed*3.5+phase));
+      flowerHit(butterflyButtons[i],x,y,11);
+      butterflyButtons[i].disabled=!!flights[i]&&!landed;
+      butterflyButtons[i].dataset.state=landed?'landed':flights[i]?'flying':'idle';
       const wing=i===0?'#cfacd9':'#efb4c9',edge=i===0?'#786087':'#a26585';
       ctx.globalAlpha=appear;
       for(const side of [-1,1]){
@@ -293,16 +370,38 @@
     }
     ctx.globalAlpha=1;
   }
-  function fallingPetals(t){
-    if(motion.matches||t<11)return;
+  function visiblePetals(t){
+    const result=[];if(t<11)return result;
     for(let i=0;i<3;i++){
       const elapsed=t-11-i*4;if(elapsed<0)continue;
-      const age=elapsed%17;if(age>8)continue;
+      const cycle=Math.floor(elapsed/17),age=elapsed%17;
+      if(age>8||caughtCycles[i]===cycle)continue;
       const f=flowers[i%2?1:4],k=age/8;
       const x=f.x+18+Math.sin(age*.9+i)*10+age*(i%2?-2:2),y=f.y+10+age*14;
-      ctx.globalAlpha=ease(age*2)*(1-ease((k-.7)/.3))*.8;
+      const alpha=ease(age*2)*(1-ease((k-.7)/.3))*.8;
+      if(alpha>.08)result.push({i,cycle,age,x,y,alpha});
+    }
+    return result;
+  }
+  function fallingPetals(t){
+    petalButtons.forEach(b=>b.hidden=true);
+    for(const p of visiblePetals(t)){
+      const {x,y,age,i,alpha}=p;ctx.globalAlpha=alpha;
       shape([[0,-3],[-2,-1],[-2,2],[0,4],[3,1],[2,-2]],x,y,Math.sin(age*.8+i)*.7,.55+.45*Math.abs(Math.cos(age)),1,pink.mid);
       rect(x,y-1,1,2,pink.light);
+      flowerHit(petalButtons[i],x,y,9);
+    }
+    ctx.globalAlpha=1;
+  }
+  function drawHearts(){
+    for(let i=hearts.length-1;i>=0;i--){
+      const h=hearts[i],age=time-h.born;
+      if(!motion.matches&&age>2.6){hearts.splice(i,1);continue;}
+      const y=h.y-(motion.matches?0:age*11),s=motion.matches?1:1+Math.sin(clamp(age/.4)*PI)*.22;
+      ctx.globalAlpha=motion.matches?1:1-ease((age-1.1)/1.5);
+      shape([[0,-2],[-2,-4],[-5,-4],[-7,-2],[-7,1],[-5,3],[0,7],[5,3],[7,1],[7,-2],[5,-4],[2,-4]],h.x,y,0,s,s,pink.outline);
+      shape([[0,0],[-3,-3],[-5,-2],[-5,1],[0,5],[5,1],[5,-2],[3,-3]],h.x,y,0,s,s,pink.light);
+      rect(h.x-4,y-2,2,1,pink.cream);
     }
     ctx.globalAlpha=1;
   }
@@ -322,7 +421,7 @@
       if(f.kind==='lily')lily(f,x,y,open);else rose(f,x,y,open);
       ctx.globalAlpha=1;
     }
-    dew(t);ribbon(t);fallingPetals(t);butterflies(t);
+    dew(t);ribbon(t);fallingPetals(t);drawHearts();butterflies(t);
     for(let i=sparks.length-1;i>=0;i--){
       const p=sparks[i],age=time-p.born;if(age>p.life){sparks.splice(i,1);continue;}
       ctx.globalAlpha=(1-age/p.life)**2;
@@ -334,7 +433,27 @@
   }
   function frame(now){if(last!==null)time+=Math.min((now-last)/1000,.1);last=now;render();raf=requestAnimationFrame(frame);}
   function sync(){if(raf!==null)cancelAnimationFrame(raf);raf=null;last=null;render();if(!paused&&!motion.matches&&!document.hidden)raf=requestAnimationFrame(frame);}
-  function replay(){time=0;sparks.length=0;paused=false;phrase.classList.remove('visible');sync();}
+  function resetSurprises(){
+    flights.fill(null);flightCounts.fill(0);caughtCycles.fill(-1);hearts.length=0;showerStart=null;
+    moonButton.disabled=false;butterflyButtons.forEach(b=>b.disabled=false);
+  }
+  function replay(){time=0;sparks.length=0;resetSurprises();paused=false;phrase.classList.remove('visible');sync();}
+  moonButton.addEventListener('click',()=>{
+    if(showerStart!==null&&!motion.matches&&time-showerStart<5.3)return;
+    showerStart=time;render();
+  });
+  butterflyButtons.forEach((button,i)=>button.addEventListener('click',()=>{
+    const t=sceneTime();if(t<8.5)return;
+    const pose=butterflyPose(i,t);if(flights[i]&&!pose.landed)return;
+    const choices=i===0?[0,1,3]:[4,2,1];
+    flights[i]={x:pose.x,y:pose.y,born:time,flower:choices[flightCounts[i]++%choices.length],curve:i===0?-24:24};
+    render();
+  }));
+  petalButtons.forEach((button,i)=>button.addEventListener('click',()=>{
+    const p=visiblePetals(sceneTime()).find(p=>p.i===i);if(!p)return;
+    caughtCycles[i]=p.cycle;if(hearts.length>=6)hearts.shift();
+    hearts.push({x:p.x,y:p.y,born:time});render();
+  }));
   canvas.addEventListener('pointerdown',e=>{
     if(motion.matches)return;
     const box=canvas.getBoundingClientRect(),x=(e.clientX-box.left)/box.width*W,y=(e.clientY-box.top)/box.height*H;
@@ -342,8 +461,12 @@
     for(let i=0;i<20;i++){const a=random()*TAU,speed=8+random()*18;sparks.push({x,y,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed-5,born:time,life:1.3+random()*.9});}
     render();
   });
-  window.addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();paused=!paused;sync();}if(e.code==='Enter')replay();});
-  document.addEventListener('visibilitychange',sync);motion.addEventListener('change',()=>{sparks.length=0;sync();});
+  window.addEventListener('keydown',e=>{
+    if(e.target?.tagName==='BUTTON')return;
+    if(e.code==='Space'){e.preventDefault();paused=!paused;sync();}
+    if(e.code==='Enter')replay();
+  });
+  document.addEventListener('visibilitychange',sync);motion.addEventListener('change',()=>{sparks.length=0;resetSurprises();sync();});
   window.addEventListener('resize',()=>{prepareNight();render();});
   prepareNight();
   sync();
