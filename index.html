@@ -18,6 +18,9 @@
   .scene-controls{position:fixed;left:max(16px,env(safe-area-inset-left));top:max(16px,env(safe-area-inset-top));z-index:6;display:flex;gap:8px}
   .scene-controls button{font:13px/1.5 Consolas,'Courier New',monospace;color:#ead3e1;background:#131a2b99;border:1px solid #b395b333;border-radius:3px;padding:8px 11px;cursor:pointer;min-height:38px}
   .scene-controls button:hover{background:#34283fbb}.scene-controls button:focus-visible{outline:1px dashed #f3cadf;outline-offset:3px}
+  .scene-controls{flex-wrap:wrap;align-items:center;max-width:calc(100vw - 32px)}
+  .music-volume{display:flex;align-items:center;gap:5px;padding:7px 8px;color:#ead3e1;background:#131a2b99;border:1px solid #b395b333;border-radius:3px;font:13px Consolas,monospace;min-height:38px}
+  .music-volume[hidden]{display:none}.music-volume input{width:64px;margin:0;accent-color:#e3aacb}.music-volume input:focus-visible{outline:1px dashed #f3cadf;outline-offset:3px}
   #moon-hit{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
   .dew-hit{z-index:3}
 </style>
@@ -28,8 +31,10 @@
 <p class="phrase" id="phrase">Көздерің сенің сондай әп-әдемі</p>
 <div class="scene-controls" lang="ru">
   <button id="dawn-toggle" aria-pressed="false" aria-label="Начать переход к рассвету">Рассвет</button>
-  <button id="music-toggle" aria-pressed="false" aria-label="Включить тихую мелодию">♫ Звук выкл.</button>
+  <button id="music-toggle" aria-pressed="false" aria-label="Включить песню Reflections">♫ Включить песню</button>
+  <label id="music-volume-control" class="music-volume" hidden><span aria-hidden="true">♪</span><input id="music-volume" type="range" min="0" max="100" step="1" value="60" aria-label="Громкость песни"></label>
 </div>
+<audio id="music-track" src="assets/reflections-041-115.mp3" preload="none" loop playsinline></audio>
 <button id="moon-hit" class="hotspot" aria-label="Месяц: нажмите для звездопада, удерживайте и отпустите для звезды желания" lang="ru"></button>
 <button id="butterfly-0" class="hotspot butterfly-hit" aria-label="Бабочка 1 — полететь к цветку" lang="ru" hidden></button>
 <button id="butterfly-1" class="hotspot butterfly-hit" aria-label="Бабочка 2 — полететь к цветку" lang="ru" hidden></button>
@@ -498,63 +503,40 @@
     }
     ctx.globalAlpha=1;
   }
-  // Небольшая оригинальная мелодия синтезируется локально; звук создаётся только после нажатия.
-  let audio=null,master=null,musicWanted=false,musicTimer=null,musicSession=0,noteIndex=0,nextNote=0;
-  const voices=new Set();
-  const melody=[74,78,81,78,76,74,71,null,74,78,83,81,78,76,74,null,71,74,78,76,74,71,69,null,74,76,78,81,78,76,74,null];
+  // Предоставленный пользователем фрагмент 00:41–01:15. Без автозапуска и синтеза звука.
+  const audio=document.getElementById('music-track');
+  const volumeInput=document.getElementById('music-volume'),volumeControl=document.getElementById('music-volume-control');
+  let musicWanted=false,musicSession=0;
   function musicLabel(state){
     musicButton.dataset.state=state;
-    musicButton.setAttribute('aria-pressed',String(musicWanted));
-    musicButton.setAttribute('aria-label',musicWanted?'Выключить тихую мелодию':'Включить тихую мелодию');
-    musicButton.textContent=musicWanted?'♫ Звук вкл.':'♫ Звук выкл.';
-  }
-  function stopVoices(){
-    if(musicTimer!==null)clearTimeout(musicTimer);musicTimer=null;
-    for(const voice of voices){try{voice.osc.stop();}catch{}voice.osc.disconnect();voice.gain.disconnect();}
-    voices.clear();
-  }
-  function tone(midi,start,length,volume){
-    const osc=audio.createOscillator(),gain=audio.createGain(),voice={osc,gain};
-    osc.type='sine';osc.frequency.setValueAtTime(440*2**((midi-69)/12),start);
-    gain.gain.setValueAtTime(0,start);gain.gain.linearRampToValueAtTime(volume,start+.08);
-    gain.gain.exponentialRampToValueAtTime(.0001,start+length);
-    osc.connect(gain);gain.connect(master);voices.add(voice);
-    osc.onended=()=>{voices.delete(voice);osc.disconnect();gain.disconnect();};
-    osc.start(start);osc.stop(start+length+.04);
-  }
-  function scheduleMusic(session){
-    if(session!==musicSession||!musicWanted||paused||document.hidden)return;
-    while(nextNote<audio.currentTime+.22){
-      const step=noteIndex%melody.length,note=melody[step];
-      if(note!==null){tone(note,nextNote,1.45,.075);tone(note+12,nextNote,1.05,.009);}
-      if(step%4===0)tone([50,55,57,54][Math.floor(step/8)],nextNote,2.0,.045);
-      nextNote+=.56;noteIndex++;
-    }
-    musicTimer=setTimeout(()=>scheduleMusic(session),100);
+    musicButton.setAttribute('aria-pressed',String(state==='playing'));
+    const labels={off:['♫ Включить песню','Включить песню Reflections'],loading:['♫ Загрузка…','Песня загружается. Нажмите, чтобы отменить'],playing:['♫ Песня вкл.','Выключить песню'],paused:['♫ На паузе','Выключить песню на паузе'],unavailable:['♫ Повторить звук','Не удалось включить песню. Нажмите, чтобы попробовать ещё раз']};
+    const label=labels[state];musicButton.textContent=label[0];musicButton.setAttribute('aria-label',label[1]);
+    volumeControl.hidden=!musicWanted;
   }
   async function syncMusic(){
-    const session=++musicSession;stopVoices();
+    const session=++musicSession;
     if(!musicWanted||paused||document.hidden){
-      musicLabel(musicWanted?'paused':'off');
-      if(audio&&audio.state==='running')await audio.suspend();
+      audio.pause();musicLabel(musicWanted?'paused':'off');
       return;
     }
     try{
-      if(!audio){
-        const Audio=window.AudioContext||window.webkitAudioContext;
-        if(!Audio)throw new Error('Audio unavailable');
-        audio=new Audio();master=audio.createGain();master.gain.value=.18;master.connect(audio.destination);
-      }
-      await audio.resume();
-      if(session!==musicSession){if(!musicWanted||paused||document.hidden)await audio.suspend();return;}
-      nextNote=audio.currentTime+.04;musicLabel('playing');scheduleMusic(session);
+      audio.muted=false;audio.volume=clamp(Number(volumeInput.value)/100);
+      musicLabel('loading');
+      await audio.play();
+      if(session!==musicSession){if(!musicWanted||paused||document.hidden)audio.pause();return;}
+      if(audio.paused)throw new Error('Playback did not start');
+      musicLabel('playing');
     }catch{
       if(session!==musicSession)return;
-      stopVoices();musicWanted=false;musicLabel('off');
-      musicButton.textContent='Звук недоступен';musicButton.setAttribute('aria-label','Браузер не смог включить звук. Нажмите, чтобы попробовать снова.');
-      musicButton.dataset.state='unavailable';
+      musicWanted=false;audio.pause();musicLabel('unavailable');
     }
   }
+  audio.addEventListener('playing',()=>{if(musicWanted&&!paused&&!document.hidden&&!audio.paused)musicLabel('playing');});
+  audio.addEventListener('waiting',()=>{if(musicWanted&&!paused&&!document.hidden)musicLabel('loading');});
+  audio.addEventListener('error',()=>{musicSession++;musicWanted=false;audio.pause();musicLabel('unavailable');});
+  audio.addEventListener('pause',()=>{if(audio.paused&&musicWanted&&!paused&&!document.hidden){musicWanted=false;musicLabel('off');}});
+  volumeInput.addEventListener('input',()=>{audio.volume=clamp(Number(volumeInput.value)/100);audio.muted=false;});
   musicButton.addEventListener('click',async()=>{musicWanted=!musicWanted;await syncMusic();});
   musicLabel('off');
   function render(){
